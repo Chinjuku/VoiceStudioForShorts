@@ -6,6 +6,7 @@ import type {
   TtsModel,
   VoiceName,
 } from "../types/studio";
+import { VoicePreviewButton } from "./VoicePreviewButton";
 
 interface VoiceDirectorPanelProps {
   stylePrompt: string;
@@ -213,7 +214,7 @@ export function VoiceDirectorPanel({
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-slate-200">เลือกผู้เล่าเรื่อง</span>
             <span className="text-xs text-slate-400">
-              เลือกได้ 5 บุคลิกเสียง
+              กดฟังตัวอย่างก่อนเลือกได้ทั้ง {VOICE_OPTIONS.length} เสียง
             </span>
           </div>
 
@@ -221,34 +222,40 @@ export function VoiceDirectorPanel({
             {VOICE_OPTIONS.map((item) => {
               const selected = voice === item.id;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => onChangeVoice(item.id)}
-                  className={`flex flex-col items-start rounded-lg border p-3 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  className={`flex flex-col rounded-lg border transition-colors ${
                     selected
                       ? "border-amber-400/70 bg-amber-400/10"
                       : "border-slate-800 bg-[#0B0F17] hover:border-slate-700"
                   }`}
                 >
-                  <div className="flex w-full items-baseline justify-between gap-2">
-                    <span
-                      className={`text-sm font-semibold ${
-                        selected ? "text-amber-300" : "text-slate-100"
-                      }`}
-                    >
-                      {item.name}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">
-                    <span>{item.genderLabel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate">{item.role}</span>
-                  </div>
-                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-400">
-                    {item.toneSummary}
-                  </p>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeVoice(item.id)}
+                    aria-pressed={selected}
+                    className="flex w-full flex-1 flex-col items-start rounded-lg p-3 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400"
+                  >
+                    <div className="flex w-full items-baseline justify-between gap-2">
+                      <span
+                        className={`text-sm font-semibold ${
+                          selected ? "text-amber-300" : "text-slate-100"
+                        }`}
+                      >
+                        {item.name}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">
+                      <span>{item.genderLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{item.role}</span>
+                    </div>
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-400">
+                      {item.toneSummary}
+                    </p>
+                  </button>
+                  <VoicePreviewButton voice={item.id} className="mx-3 mb-3" />
+                </div>
               );
             })}
           </div>
