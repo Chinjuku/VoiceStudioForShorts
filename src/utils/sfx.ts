@@ -1,6 +1,7 @@
 import type { BgmPresetId, ScriptBeat, SfxType } from "../types/studio";
 import { base64ToUint8Array } from "./audio";
 import { decodeCustomBgmBuffer, renderPresetBgmBuffer } from "./bgm";
+import { playBell, playLikePop, playShock } from "./sfxExtra";
 
 export interface SfxCatalogItem {
   id: SfxType;
@@ -16,7 +17,23 @@ export const SFX_CATALOG: SfxCatalogItem[] = [
   { id: "chime", label: "ปิ๊งเฉลย (Aha Chime)", shortLabel: "ปิ๊งเฉลย" },
   { id: "sting", label: "ปิดท้ายคม ๆ (Punchline)", shortLabel: "ปิดท้าย" },
   { id: "space_pulse", label: "บรรยากาศอวกาศ (Space Pad)", shortLabel: "อวกาศ" },
+  { id: "bell", label: "กระดิ่งกริ๊ง ๆ (Bell)", shortLabel: "กระดิ่ง" },
+  { id: "shock", label: "ตะลึงจึ้ง! (Shock)", shortLabel: "ตะลึง" },
+  { id: "like_pop", label: "ป๊อปกดไลก์ (Like Pop)", shortLabel: "กดไลก์" },
 ];
+
+// ความยาวของแต่ละเสียง (วินาที) ใช้กันไม่ให้หางเสียงโดนตัด
+const SFX_LENGTH_SEC: Record<Exclude<SfxType, "none">, number> = {
+  water_drop: 0.18,
+  whoosh: 0.36,
+  pivot_hit: 0.37,
+  chime: 0.5,
+  sting: 0.43,
+  space_pulse: 0.88,
+  bell: 1.37,
+  shock: 0.9,
+  like_pop: 0.52,
+};
 
 export interface SfxMarker {
   beatId: string;
@@ -202,6 +219,21 @@ function scheduleSfxNodes(
     return;
   }
 
+  if (type === "bell") {
+    playBell(ctx, master, startTime);
+    return;
+  }
+
+  if (type === "shock") {
+    playShock(ctx, master, startTime);
+    return;
+  }
+
+  if (type === "like_pop") {
+    playLikePop(ctx, master, startTime);
+    return;
+  }
+
   // space_pulse
   const freqs = [220, 329.63, 440];
   for (const freq of freqs) {
@@ -230,7 +262,7 @@ export async function previewSfx(type: SfxType): Promise<void> {
     scheduleSfxNodes(ctx, ctx.destination, type, ctx.currentTime + 0.02, 0.7);
     setTimeout(() => {
       ctx.close().catch(() => {});
-    }, 1100);
+    }, Math.max(1100, SFX_LENGTH_SEC[type] * 1000 + 200));
   } catch {
     ctx.close().catch(() => {});
   }
@@ -379,7 +411,9 @@ export async function mixMasterAudio(params: {
     };
   }
 
-  const tailPadding = hasBgm ? 0.9 : 0.45;
+  // ถ้ามีเสียงประกอบใกล้จบ ให้ต่อท้ายไฟล์จนเสียงนั้นเล่นจบ
+  const sfxEnd = hasSfx ? Math.max(...markers.map((m) => m.timeSec + SFX_LENGTH_SEC[m.sfx])) : 0;
+  const tailPadding = Math.max(hasBgm ? 0.9 : 0.45, sfxEnd - voiceBuffer.duration + 0.05);
   const totalDuration = voiceBuffer.duration + tailPadding;
   const totalSamples = Math.ceil(totalDuration * voiceBuffer.sampleRate);
   const offline = new OfflineAudioContext(1, totalSamples, voiceBuffer.sampleRate);

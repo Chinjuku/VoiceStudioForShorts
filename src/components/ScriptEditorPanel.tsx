@@ -2,31 +2,43 @@ import {
   ArrowDown,
   ArrowUp,
   Loader2,
+  Mic,
   Music2,
   Play,
   Plus,
   RotateCcw,
+  Smile,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
 import type {
+  BeatEmotion,
   BeatEmphasis,
   PacingMode,
   ScriptBeat,
   SfxTrigger,
   SfxType,
+  VoiceName,
 } from "../types/studio";
+import { EMOTIONS } from "../data/emotions";
+import { VOICE_OPTIONS } from "../data/presets";
 import { estimateThaiSpeechSeconds } from "../utils/audio";
+import { hasOwnVoice } from "../utils/lineVoices";
+import { beatsToText } from "../utils/scriptBeats";
 import { previewSfx, SFX_CATALOG } from "../utils/sfx";
+import { VoicePreviewButton } from "./VoicePreviewButton";
 
 interface ScriptEditorPanelProps {
   title: string;
   onChangeTitle: (title: string) => void;
   beats: ScriptBeat[];
   onChangeBeats: (beats: ScriptBeat[]) => void;
+  voice: VoiceName;
+  isSplit: boolean;
+  onToggleSplit: (split: boolean) => void;
   fullScript: string;
-  onChangeFullScript: (text: string) => void;
+  onChangeFullScript: (text: string, oldBeats: ScriptBeat[]) => void;
   pacing: PacingMode;
   onAnalyzeScript: (mode: "analyze" | "polish") => Promise<void>;
   isDirecting: boolean;
@@ -44,6 +56,9 @@ export function ScriptEditorPanel({
   onChangeTitle,
   beats,
   onChangeBeats,
+  voice,
+  isSplit,
+  onToggleSplit,
   fullScript,
   onChangeFullScript,
   pacing,
@@ -52,6 +67,8 @@ export function ScriptEditorPanel({
   onResetDefault,
 }: ScriptEditorPanelProps) {
   const [editorMode, setEditorMode] = useState<"beats" | "full">("beats");
+  // ข้อความที่กำลังพิมพ์ในช่องบทเต็ม กับท่อนก่อนเริ่มพิมพ์ (ล้างเมื่อออกจากช่อง)
+  const [draft, setDraft] = useState<{ text: string; oldBeats: ScriptBeat[] } | null>(null);
 
   const charCount = fullScript.trim().length;
   const estSeconds = estimateThaiSpeechSeconds(fullScript, pacing);
@@ -171,7 +188,7 @@ export function ScriptEditorPanel({
             ) : (
               <Sparkles className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
             )}
-            <span>AI จัดท่อนจุดพลิก</span>
+            <span>AI จัดท่อน อารมณ์ และเสียง</span>
           </button>
 
           <button
@@ -193,6 +210,20 @@ export function ScriptEditorPanel({
           </button>
         </div>
       </div>
+
+      <label className="mt-4 flex w-fit cursor-pointer items-center gap-2 text-xs text-slate-300">
+        <input
+          type="checkbox"
+          checked={isSplit}
+          disabled={beats.some(hasOwnVoice)}
+          onChange={(e) => onToggleSplit(e.target.checked)}
+          className="h-4 w-4 cursor-pointer accent-amber-400 disabled:cursor-default"
+        />
+        <span>
+          สร้างเสียงทีละบรรทัด เพื่อส่งออกไฟล์ละช็อต
+          {beats.some(hasOwnVoice) && " (เปิดอยู่เพราะมีบรรทัดที่เลือกเสียงเอง)"}
+        </span>
+      </label>
 
       {editorMode === "beats" ? (
         <div className="mt-5 space-y-3">
@@ -291,6 +322,44 @@ export function ScriptEditorPanel({
                   className="mt-2.5 w-full resize-y rounded-md border border-slate-800/80 bg-[#131A26]/70 px-3 py-2 text-[15px] leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
                 />
 
+                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                  <label className="inline-flex items-center gap-1.5">
+                    <Mic className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                    <span>เสียง:</span>
+                    <select
+                      value={beat.voice ?? ""}
+                      onChange={(e) =>
+                        handleUpdateBeat(beat.id, {
+                          voice: (e.target.value || undefined) as VoiceName | undefined,
+                        })
+                      }
+                      aria-label={`เลือกเสียงของบรรทัดที่ ${index + 1}`}
+                      className="rounded-md border border-slate-800 bg-[#131A26] px-2 py-1 text-xs text-slate-200 focus:border-amber-400/70 focus:outline-none cursor-pointer"
+                    >
+                      <option value="">ตามเสียงหลัก ({voice})</option>
+                      {VOICE_OPTIONS.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name} · {item.genderLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <VoicePreviewButton voice={beat.voice ?? voice} />
+                  <input
+                    type="text"
+                    value={beat.voiceStyle ?? ""}
+                    onChange={(e) =>
+                      handleUpdateBeat(beat.id, { voiceStyle: e.target.value || undefined })
+                    }
+                    aria-label={`น้ำเสียงของบรรทัดที่ ${index + 1}`}
+                    placeholder="น้ำเสียงเฉพาะบรรทัดนี้ (เว้นว่าง = ตามสไตล์หลัก)"
+                    className="min-w-[200px] flex-1 rounded-md border border-slate-800 bg-[#131A26] px-2 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
+                  />
+                  {beat.voiceStyle && (beat.emotion ?? "none") !== "none" && (
+                    <span className="text-amber-300">อารมณ์ที่เลือกจะใช้แทนน้ำเสียงนี้</span>
+                  )}
+                </div>
+
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/60 pt-2.5">
                   <div className="flex min-w-[200px] flex-1 items-center gap-2 text-xs text-slate-400">
                     <span className="shrink-0 text-slate-500">แนวทางจังหวะ:</span>
@@ -303,7 +372,26 @@ export function ScriptEditorPanel({
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex max-w-full flex-wrap items-center gap-2 shrink-0">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                      <Smile className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                      <span>อารมณ์:</span>
+                      <select
+                        value={beat.emotion ?? "none"}
+                        onChange={(e) =>
+                          handleUpdateBeat(beat.id, { emotion: e.target.value as BeatEmotion })
+                        }
+                        aria-label={`เลือกอารมณ์สำหรับท่อน ${beat.label}`}
+                        className="rounded-md border border-slate-800 bg-[#131A26] px-2 py-1 text-xs text-slate-200 focus:border-amber-400/70 focus:outline-none cursor-pointer"
+                      >
+                        {EMOTIONS.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
                     <label className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                       <Music2 className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
                       <span>SFX:</span>
@@ -410,13 +498,22 @@ export function ScriptEditorPanel({
         <div className="mt-5 space-y-3">
           <textarea
             rows={9}
-            value={fullScript}
-            onChange={(e) => onChangeFullScript(e.target.value)}
+            value={draft?.text ?? beatsToText(beats)}
+            readOnly={isDirecting}
+            onChange={(e) => {
+              const oldBeats = draft?.oldBeats ?? beats;
+              setDraft({ text: e.target.value, oldBeats });
+              onChangeFullScript(e.target.value, oldBeats);
+            }}
+            onBlur={() => setDraft(null)}
             placeholder="พิมพ์หรือวางบทพูดภาษาไทยทั้งหมดที่นี่..."
             className="w-full rounded-lg border border-slate-800 bg-[#0B0F17] p-4 text-base leading-7 text-slate-100 placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
           />
           <p className="text-xs leading-relaxed text-slate-400">
-            ระบบจะส่งบททั้งหมดเป็นชุดข้อความต่อเนื่องชุดเดียวเพื่อให้เสียงไหลรวดเดียวไม่สะดุด พร้อมเน้นเสียงอัตโนมัติในประโยคที่มีคำเชื่อมจุดพลิก (เช่น &ldquo;แต่…&rdquo;) และท่อนที่ตั้งค่าเป็นจุดพลิก
+            หนึ่งบรรทัดคือหนึ่งท่อน เสียงประกอบที่เลือกไว้จะอยู่กับประโยคเดิม {isSplit
+              ? "ระบบจะสร้างเสียงทีละบรรทัดเพื่อแยกไฟล์ละช็อต"
+              : "ระบบจะส่งบททั้งหมดเป็นชุดข้อความต่อเนื่องชุดเดียวเพื่อให้เสียงไหลรวดเดียวไม่สะดุด"}{" "}
+            พร้อมเน้นเสียงอัตโนมัติในประโยคที่มีคำเชื่อมจุดพลิก (เช่น &ldquo;แต่…&rdquo;) และท่อนที่ตั้งค่าเป็นจุดพลิก
           </p>
         </div>
       )}

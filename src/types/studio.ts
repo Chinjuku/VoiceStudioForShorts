@@ -10,6 +10,8 @@ export type PivotEmphasis = "subtle" | "strong" | "dramatic";
 
 export type BeatEmphasis = "normal" | "pivot" | "punchline";
 
+export type BeatEmotion = "none" | "smile" | "happy" | "sad" | "shock" | "doubt" | "worried";
+
 export type SfxType =
   | "none"
   | "whoosh"
@@ -17,7 +19,10 @@ export type SfxType =
   | "pivot_hit"
   | "chime"
   | "sting"
-  | "space_pulse";
+  | "space_pulse"
+  | "bell"
+  | "shock"
+  | "like_pop";
 
 export type SfxTrigger = "start" | "end";
 
@@ -27,9 +32,12 @@ export interface ScriptBeat {
   text: string;
   emphasis: BeatEmphasis;
   note: string;
+  emotion?: BeatEmotion;
   sfx?: SfxType;
   sfxTrigger?: SfxTrigger;
   sfxOffsetSec?: number;
+  voice?: VoiceName; // ไม่ใส่ = ใช้เสียงหลัก
+  voiceStyle?: string; // ไม่ใส่ = ใช้สไตล์หลัก
 }
 
 export interface VoiceOption {
@@ -52,6 +60,15 @@ export interface ScriptTemplate {
   beats: ScriptBeat[];
 }
 
+// ตำแหน่งของแต่ละช็อตในไฟล์เสียงรวม นับเป็นเฟรมเสียง
+export interface TakeSegment {
+  shot: number;
+  text: string;
+  voice: VoiceName;
+  startFrame: number;
+  endFrame: number;
+}
+
 export interface GeneratedTake {
   id: string;
   createdAt: number;
@@ -67,6 +84,7 @@ export interface GeneratedTake {
   durationSeconds: number;
   mimeType: string;
   audioBase64: string;
+  segments?: TakeSegment[]; // มีเฉพาะเทคที่สร้างทีละบรรทัด
 }
 
 export type ActiveSection = "editor" | "pacing" | "bgm" | "takes" | "templates";

@@ -18,6 +18,15 @@ import type {
   TtsModel,
   VoiceName,
 } from "./types/studio";
+import { createAiBeats } from "./utils/aiBeats";
+import {
+  getLines,
+  hasOwnVoice,
+  joinLines,
+  type LineAudio,
+} from "./utils/lineVoices";
+import { keepVoices, mergeTextIntoBeats } from "./utils/scriptBeats";
+import { readPcm } from "./utils/wav";
 
 const STORAGE_DRAFT_KEY = "thai_voice_studio_draft_v1";
 const STORAGE_TAKES_KEY = "thai_voice_studio_takes_v1";
@@ -31,6 +40,7 @@ interface SavedDraft {
   continuity: ContinuityMode;
   pivotEmphasis: PivotEmphasis;
   beats: ScriptBeat[];
+  splitShots?: boolean;
   sfxEnabled?: boolean;
   sfxVolume?: number;
   bgmEnabled?: boolean;
@@ -54,6 +64,7 @@ function loadInitialDraft(): SavedDraft {
           continuity: parsed.continuity || DEFAULT_TEMPLATE.continuity,
           pivotEmphasis: parsed.pivotEmphasis || DEFAULT_TEMPLATE.pivotEmphasis,
           beats: parsed.beats,
+          splitShots: parsed.splitShots === true,
           sfxEnabled: typeof parsed.sfxEnabled === "boolean" ? parsed.sfxEnabled : true,
           sfxVolume: typeof parsed.sfxVolume === "number" ? parsed.sfxVolume : 0.55,
           bgmEnabled: typeof parsed.bgmEnabled === "boolean" ? parsed.bgmEnabled : false,
@@ -123,6 +134,7 @@ export default function App() {
   const [continuity, setContinuity] = useState<ContinuityMode>(initial.continuity);
   const [pivotEmphasis, setPivotEmphasis] = useState<PivotEmphasis>(initial.pivotEmphasis);
   const [beats, setBeats] = useState<ScriptBeat[]>(initial.beats);
+  const [splitShots, setSplitShots] = useState<boolean>(initial.splitShots ?? false);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(initial.sfxEnabled ?? true);
   const [sfxVolume, setSfxVolume] = useState<number>(initial.sfxVolume ?? 0.55);
   const [bgmEnabled, setBgmEnabled] = useState<boolean>(initial.bgmEnabled ?? false);
@@ -142,6 +154,9 @@ export default function App() {
 
   const [activeSection, setActiveSection] = useState<ActiveSection>("editor");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [lineProgress, setLineProgress] = useState<string | null>(null);
+  // บรรทัดที่สร้างเสร็จก่อนเกิดข้อผิดพลาด กดสร้างใหม่จะทำต่อโดยไม่เสียโควตาซ้ำ
+  const doneLines = useRef(new Map<string, LineAudio>());
   const [isDirecting, setIsDirecting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -163,6 +178,7 @@ export default function App() {
         continuity,
         pivotEmphasis,
         beats,
+        splitShots,
         sfxEnabled,
         sfxVolume,
         bgmEnabled,
@@ -183,6 +199,7 @@ export default function App() {
     continuity,
     pivotEmphasis,
     beats,
+    splitShots,
     sfxEnabled,
     sfxVolume,
     bgmEnabled,
@@ -195,56 +212,9 @@ export default function App() {
     saveTakesSafely(takes);
   }, [takes]);
 
-  const handleChangeFullScript = (nextText: string) => {
-    // Split cleanly by line breaks if user uses newlines, otherwise keep single continuous beat
-    const lines = nextText
-      .split(/\n+/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    if (lines.length === 0) {
-      setBeats([
-        {
-          id: "beat-1",
-          label: "บทพากย์หลัก",
-          text: "",
-          emphasis: "normal",
-          note: "เล่าต่อเนื่องรวดเดียว",
-        },
-      ]);
-      return;
-    }
-
-    if (lines.length === 1) {
-      setBeats([
-        {
-          id: "beat-1",
-          label: "บทพากย์ต่อเนื่อง",
-          text: nextText,
-          emphasis: nextText.includes("แต่") ? "pivot" : "normal",
-          note: "เล่าต่อเนื่องรวดเดียว",
-        },
-      ]);
-      return;
-    }
-
-    setBeats(
-      lines.map((line, index) => ({
-        id: `beat-${index + 1}`,
-        label: line.includes("แต่")
-          ? 'จุดพลิก "แต่…"'
-          : index === lines.length - 1
-          ? "ประโยคปิดท้าย"
-          : `ท่อนที่ ${index + 1}`,
-        text: line,
-        emphasis: line.includes("แต่")
-          ? "pivot"
-          : index === lines.length - 1
-          ? "punchline"
-          : "normal",
-        note: line.includes("แต่") ? "เน้นเสียงจุดพลิกให้ชัด" : "เล่าต่อเนื่องตามจังหวะ",
-      }))
-    );
+  // oldBeats คือท่อนก่อนเริ่มพิมพ์ เพื่อให้ลบแล้วพิมพ์ใหม่ก็ยังจับคู่กับ Sound Effect เดิมได้
+  const handleChangeFullScript = (nextText: string, oldBeats: ScriptBeat[]) => {
+    setBeats(mergeTextIntoBeats(nextText, oldBeats));
   };
 
   const handleApplyTemplate = (tpl: ScriptTemplate) => {
@@ -284,34 +254,13 @@ export default function App() {
         throw new Error(data.error || "ไม่สามารถวิเคราะห์บทได้ในขณะนี้");
       }
 
+      const nextBeats = createAiBeats(Array.isArray(data.beats) ? data.beats : []);
+      if (nextBeats.length === 0) {
+        throw new Error("AI ไม่ได้ส่งท่อนบทกลับมา กรุณาลองอีกครั้ง");
+      }
+      setBeats(keepVoices(nextBeats, beats));
       if (typeof data.stylePrompt === "string" && data.stylePrompt.trim()) {
         setStylePrompt(data.stylePrompt.trim());
-      }
-      if (Array.isArray(data.beats) && data.beats.length > 0) {
-        setBeats(
-          data.beats.map((b: { label?: string; text?: string; emphasis?: string; note?: string }, i: number) => {
-            const emphasis =
-              b.emphasis === "pivot" || b.emphasis === "punchline" ? b.emphasis : "normal";
-            const defaultSfx =
-              emphasis === "pivot"
-                ? "pivot_hit"
-                : emphasis === "punchline"
-                ? "sting"
-                : i === 0
-                ? "whoosh"
-                : "none";
-            return {
-              id: `ai-beat-${Date.now()}-${i}`,
-              label: b.label || `ท่อนที่ ${i + 1}`,
-              text: b.text || "",
-              emphasis,
-              note: b.note || "",
-              sfx: defaultSfx,
-              sfxTrigger: emphasis === "punchline" ? "end" : "start",
-              sfxOffsetSec: 0,
-            };
-          })
-        );
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการจัดท่อนบท");
@@ -320,12 +269,81 @@ export default function App() {
     }
   };
 
+  // ถ้ามีบรรทัดที่เลือกเสียงเอง ต้องสร้างทีละบรรทัดเสมอ
+  const isSplit = splitShots || beats.some(hasOwnVoice);
+
+  const generateLines = useCallback(async (): Promise<GeneratedTake> => {
+    const lines = getLines(beats, voice, stylePrompt);
+    const audios: LineAudio[] = [];
+    for (const [i, line] of lines.entries()) {
+      setLineProgress(`บรรทัดที่ ${i + 1} จาก ${lines.length}`);
+      const { label, emphasis, emotion } = line.beat;
+      const body = JSON.stringify({
+        script: line.text,
+        stylePrompt: line.stylePrompt,
+        voice: line.voice,
+        model,
+        pacing,
+        continuity,
+        pivotEmphasis,
+        beats: [{ label, text: line.text, emphasis, emotion: emotion ?? "none" }],
+      });
+      const key = `${line.shot}:${body}`;
+      let audio = doneLines.current.get(key);
+      if (!audio) {
+        const response = await fetch("/api/tts/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.audioBase64) {
+          throw new Error(
+            `สร้างเสียงบรรทัดที่ ${line.shot} ไม่ได้: ${data.error || "ไม่มีเสียงกลับมา"} (เสร็จแล้ว ${i} จาก ${lines.length} บรรทัด กดสร้างอีกครั้งเพื่อทำต่อ)`
+          );
+        }
+        audio = {
+          voice: data.voice || line.voice,
+          appliedStyle: data.appliedStyle || line.stylePrompt,
+          pcm: readPcm(data.audioBase64, data.mimeType),
+        };
+        doneLines.current.set(key, audio);
+      }
+      audios.push(audio);
+    }
+
+    const joined = joinLines(lines, audios);
+    doneLines.current.clear();
+    return {
+      id: `take-${Date.now()}`,
+      createdAt: Date.now(),
+      title,
+      script: fullScript,
+      stylePrompt,
+      appliedStyle: audios.map((a, i) => `${lines[i].shot}. ${a.voice}: ${a.appliedStyle}`).join("\n"),
+      voice: audios[0].voice,
+      model,
+      pacing,
+      continuity,
+      pivotEmphasis,
+      mimeType: "audio/wav",
+      ...joined,
+    };
+  }, [beats, voice, stylePrompt, model, pacing, continuity, pivotEmphasis, title, fullScript]);
+
   const handleGenerate = useCallback(async () => {
     if (!fullScript.trim() || isGenerating) return;
     setIsGenerating(true);
     setErrorMessage(null);
 
     try {
+      if (isSplit) {
+        const take = await generateLines();
+        setTakes((prev) => [take, ...prev]);
+        setActiveTakeId(take.id);
+        return;
+      }
+
       const response = await fetch("/api/tts/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -341,6 +359,7 @@ export default function App() {
             label: b.label,
             text: b.text,
             emphasis: b.emphasis,
+            emotion: b.emotion ?? "none",
           })),
         }),
       });
@@ -373,8 +392,11 @@ export default function App() {
       setErrorMessage(err instanceof Error ? err.message : "เกิดข้อผิดพลาดระหว่างสร้างเสียงพากย์");
     } finally {
       setIsGenerating(false);
+      setLineProgress(null);
     }
   }, [
+    isSplit,
+    generateLines,
     fullScript,
     isGenerating,
     stylePrompt,
@@ -518,6 +540,9 @@ export default function App() {
               onChangeTitle={setTitle}
               beats={beats}
               onChangeBeats={setBeats}
+              voice={voice}
+              isSplit={isSplit}
+              onToggleSplit={setSplitShots}
               fullScript={fullScript}
               onChangeFullScript={handleChangeFullScript}
               pacing={pacing}
@@ -575,6 +600,7 @@ export default function App() {
               onSelectTake={setActiveTakeId}
               onDeleteTake={handleDeleteTake}
               isGenerating={isGenerating}
+              lineProgress={lineProgress}
               errorMessage={errorMessage}
               onGenerate={handleGenerate}
               canGenerate={fullScript.trim().length > 0}

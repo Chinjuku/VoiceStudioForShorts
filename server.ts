@@ -4,6 +4,10 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import { buildSpeechTurns } from "./speechTurns.ts";
+import { EMOTIONS } from "./src/data/emotions.ts";
+import { SFX_GUIDE } from "./src/data/sfxGuide.ts";
+import type { BeatEmotion } from "./src/types/studio";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -48,6 +52,7 @@ interface BeatInput {
   label: string;
   text: string;
   emphasis: "normal" | "pivot" | "punchline";
+  emotion?: BeatEmotion;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -73,6 +78,19 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
     }
   }
   throw lastError;
+}
+
+/** คำสั่งให้ AI เลือกอารมณ์และเสียงประกอบจากรายการที่แอปมี */
+function buildDirectingGuide(): string {
+  const emotions = EMOTIONS.map((e) => `- ${e.id}: ${e.label}${e.style ? ` (${e.style})` : ""}`);
+  const sounds = Object.entries(SFX_GUIDE).map(([id, use]) => `- ${id}: ${use}`);
+  return [
+    "เลือกอารมณ์เสียงพากย์ (emotion) ของแต่ละท่อนให้ตรงกับเหตุการณ์ในท่อนนั้น ให้เปลี่ยนตามเรื่องแบบเป็นธรรมชาติ ไม่เล่นใหญ่เกิน ท่อนที่เล่าข้อมูลธรรมดาใช้ none และเรื่องที่มีคนเจ็บหรือเสียชีวิตห้ามใช้ smile หรือ happy",
+    ...emotions,
+    "เลือกเสียงประกอบ (sfx) ให้ตรงกับเหตุการณ์ ใส่เฉพาะจุดสำคัญ ไม่เกินครึ่งหนึ่งของจำนวนท่อน ท่อนที่เหลือใช้ none และไม่ใช้เสียงเดิมติดกัน",
+    ...sounds,
+    "เลือก sfxTrigger เป็น start ถ้าเสียงควรดังตอนเริ่มท่อน หรือ end ถ้าควรดังตอนจบท่อน",
+  ].join("\n");
 }
 
 function buildCombinedSpeechStyle(params: {
@@ -243,21 +261,24 @@ async function startServer() {
         beats,
       });
 
+      // ถ้ามีท่อนที่เลือกอารมณ์ไว้ ให้แยกบทเป็นช่วงตามท่อน แต่ละช่วงมีน้ำเสียงของตัวเอง
+      const turns = buildSpeechTurns({ beats, stylePrompt, pacing, continuity, pivotEmphasis });
+      if (turns && turns.map((t) => t.text).join(" ") !== script) {
+        return res.status(400).json({ error: "บทกับท่อนจังหวะไม่ตรงกัน กรุณารีเฟรชหน้าแล้วลองใหม่" });
+      }
+      const speechParts = turns ?? [{ text: script, style: combinedStyle }];
+      const appliedStyle = turns
+        ? turns.map((t, i) => `${i + 1}. ${t.style}`).join("\n")
+        : combinedStyle;
+
       const interaction = await withRetry(() =>
         audioAi.interactions.create({
           model,
-          input: [
-            {
-              type: "text",
-              text: script,
-              annotations: [
-                {
-                  type: "speech_metadata",
-                  style: combinedStyle,
-                },
-              ],
-            },
-          ],
+          input: speechParts.map((part) => ({
+            type: "text" as const,
+            text: part.text,
+            annotations: [{ type: "speech_metadata" as const, style: part.style }],
+          })),
           response_format: { type: "audio" },
           generation_config: {
             speech_config: [
@@ -285,7 +306,7 @@ async function startServer() {
         durationSeconds,
         model,
         voice,
-        appliedStyle: combinedStyle,
+        appliedStyle,
       });
     } catch (err) {
       const formatted = formatGeminiError(err);
@@ -319,7 +340,7 @@ async function startServer() {
       const interaction = await withRetry(() =>
         ai.interactions.create({
           model: "gemini-4-hydrogen",
-          input: prompt,
+          input: `${prompt}\n\n${buildDirectingGuide()}`,
           system_instruction:
             "ตอบกลับเป็น JSON ที่ถูกต้องตามโครงสร้างเท่านั้น ใช้ภาษาไทยที่กระชับและเป็นธรรมชาติ",
           generation_config: {
@@ -357,8 +378,23 @@ async function startServer() {
                         type: "string",
                         description: "คำแนะนำการออกเสียงสั้นๆ 1 ประโยค",
                       },
+                      emotion: {
+                        type: "string",
+                        enum: EMOTIONS.map((e) => e.id),
+                        description: "อารมณ์เสียงพากย์ของท่อนนี้",
+                      },
+                      sfx: {
+                        type: "string",
+                        enum: Object.keys(SFX_GUIDE),
+                        description: "เสียงประกอบของท่อนนี้",
+                      },
+                      sfxTrigger: {
+                        type: "string",
+                        enum: ["start", "end"],
+                        description: "ให้เสียงประกอบดังต้นท่อนหรือท้ายท่อน",
+                      },
                     },
-                    required: ["label", "text", "emphasis", "note"],
+                    required: ["label", "text", "emphasis", "note", "emotion", "sfx", "sfxTrigger"],
                   },
                 },
               },

@@ -16,12 +16,14 @@ import { VOICE_OPTIONS } from "../data/presets";
 import type { BgmPresetId, GeneratedTake, PacingMode, ScriptBeat } from "../types/studio";
 import {
   createWavBlobUrl,
+  downloadBlob,
   downloadTextFile,
   downloadWavFile,
   extractWaveformPeaks,
   formatTimecode,
 } from "../utils/audio";
 import { BGM_PRESETS } from "../utils/bgm";
+import { createShotZip } from "../utils/lineVoices";
 import { mixMasterAudio, type SfxMarker } from "../utils/sfx";
 
 interface AudioMasteringDeckProps {
@@ -30,6 +32,7 @@ interface AudioMasteringDeckProps {
   onSelectTake: (id: string) => void;
   onDeleteTake: (id: string) => void;
   isGenerating: boolean;
+  lineProgress: string | null;
   errorMessage: string | null;
   onGenerate: () => void;
   canGenerate: boolean;
@@ -64,6 +67,7 @@ export function AudioMasteringDeck({
   onSelectTake,
   onDeleteTake,
   isGenerating,
+  lineProgress,
   errorMessage,
   onGenerate,
   canGenerate,
@@ -355,12 +359,25 @@ export function AudioMasteringDeck({
   const voiceLabel = (voiceId: string) =>
     VOICE_OPTIONS.find((v) => v.id === voiceId)?.name ?? voiceId;
 
+  const hasManyVoices = (take: GeneratedTake) =>
+    new Set(take.segments?.map((s) => s.voice)).size > 1;
+  const takeVoiceLabel = (take: GeneratedTake) =>
+    hasManyVoices(take) ? "หลายเสียง" : voiceLabel(take.voice);
+
+  const handleDownloadShots = () => {
+    if (!activeTake?.segments) return;
+    const safeName = (activeTake.title || "voiceover-thai")
+      .trim()
+      .replace(/[^\u0E00-\u0E7Fa-zA-Z0-9_-]+/g, "_");
+    downloadBlob(createShotZip(activeTake), `${safeName}_shots.zip`);
+  };
+
   const handleDownloadWav = () => {
     if (!activeTake || !effectiveBase64) return;
     const safeName = (activeTake.title || "voiceover-thai")
       .trim()
       .replace(/[^\u0E00-\u0E7Fa-zA-Z0-9_-]+/g, "_");
-    const parts = [safeName, activeTake.voice];
+    const parts = [safeName, hasManyVoices(activeTake) ? "หลายเสียง" : activeTake.voice];
     if (sfxEnabled && sfxMarkers.length > 0) parts.push("SFX");
     if (hasActiveBgm) parts.push("BGM");
     downloadWavFile(effectiveBase64, parts.join("_"), activeTake.mimeType);
@@ -401,7 +418,7 @@ export function AudioMasteringDeck({
             <p className="mt-0.5 text-xs text-slate-400">
               {activeTake
                 ? [
-                    voiceLabel(activeTake.voice),
+                    takeVoiceLabel(activeTake),
                     PACING_LABELS[activeTake.pacing],
                     sfxEnabled && sfxMarkers.length > 0 ? `${sfxMarkers.length} SFX` : null,
                     hasActiveBgm
@@ -454,7 +471,7 @@ export function AudioMasteringDeck({
                 กำลังสังเคราะห์เสียงพากย์ภาษาไทย...
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                กำลังจัดจังหวะต่อเนื่องและเน้นน้ำหนักจุดพลิกตามที่กำหนด
+                {lineProgress ?? "กำลังจัดจังหวะต่อเนื่องและเน้นน้ำหนักจุดพลิกตามที่กำหนด"}
               </p>
             </div>
           ) : activeTake ? (
@@ -669,6 +686,17 @@ export function AudioMasteringDeck({
                   <FileText className="h-4 w-4 text-slate-400" aria-hidden="true" />
                   <span>บันทึกบทเป็น .TXT</span>
                 </button>
+
+                {activeTake.segments && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadShots}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-300 whitespace-nowrap cursor-pointer sm:col-span-2"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>ดาวน์โหลดแยกไฟล์ละช็อต ({activeTake.segments.length} ไฟล์ ไม่มีเพลงและ SFX)</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -740,7 +768,7 @@ export function AudioMasteringDeck({
                           selected ? "text-amber-300" : "text-slate-100"
                         }`}
                       >
-                        {voiceLabel(take.voice)}
+                        {takeVoiceLabel(take)}
                       </span>
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-400 tabular-nums">

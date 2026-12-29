@@ -14,6 +14,17 @@ export function createWavBlobUrl(base64: string, mimeType = "audio/wav"): string
   return URL.createObjectURL(blob);
 }
 
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function downloadWavFile(base64: string, filename: string, mimeType = "audio/wav"): void {
   const url = createWavBlobUrl(base64, mimeType);
   const link = document.createElement("a");
